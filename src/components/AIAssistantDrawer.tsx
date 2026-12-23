@@ -1,27 +1,45 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useChat } from 'ai/react';
+import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import { Bot, X, Send, User } from 'lucide-react';
 
 export function AIAssistantDrawer() {
   const [isOpen, setIsOpen] = useState(false);
+  const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const { messages, input, handleInputChange, handleSubmit, isLoading, setInput } = useChat({
-    api: '/api/chat',
-    initialMessages: [
+  const { messages, sendMessage, status, error, clearError } = useChat<UIMessage>({
+    transport: new DefaultChatTransport({ api: '/api/chat' }),
+    messages: [
       {
         id: 'welcome',
         role: 'assistant',
-        content: `👋 Hello! I am **Samuel's AI Engineering Twin**. 
+        parts: [
+          {
+            type: 'text',
+            text: `👋 Hello! I am **Samuel's AI Engineering Twin**. 
 
 I can give you an executive pitch on his 8+ years of experience, explain the system design of his projects (like **Fenris LiveStream**, **SellersPro**, or his work at **HP Inc.**), or dive deep into his architectural decisions and tech stack.
 
 How can I help you today?`,
+          },
+        ],
       },
     ],
   });
+
+  const isLoading = status === 'submitted' || status === 'streaming';
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || isLoading) return;
+    if (error) clearError();
+    sendMessage({ text: trimmed });
+    setInput('');
+  };
 
   const quickPrompts = [
     { label: '⚡ 30s Recruiter Pitch', prompt: 'Give me the 30-second executive pitch on Samuel for a technical recruiter.' },
@@ -120,7 +138,16 @@ How can I help you today?`,
                         : 'bg-slate-900/90 border border-slate-800 text-slate-200 rounded-tl-none whitespace-pre-wrap'
                     }`}
                   >
-                    <div>{m.content}</div>
+                    <div>
+                      {m.parts
+                        .filter(
+                          (part): part is Extract<typeof part, { type: 'text' }> =>
+                            part.type === 'text'
+                        )
+                        .map((part, idx) => (
+                          <span key={idx}>{part.text}</span>
+                        ))}
+                    </div>
                   </div>
 
                   {m.role === 'user' && (
@@ -137,6 +164,12 @@ How can I help you today?`,
                     <Bot className="w-3.5 h-3.5 animate-spin" />
                   </div>
                   <span>Streaming response...</span>
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300 font-mono">
+                  Failed to get a response: {error.message || 'Please try again.'}
                 </div>
               )}
 
@@ -167,7 +200,7 @@ How can I help you today?`,
               <input
                 type="text"
                 value={input}
-                onChange={handleInputChange}
+                onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask about Samuel's systems..."
                 className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 transition-colors font-mono"
               />

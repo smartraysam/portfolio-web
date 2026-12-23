@@ -1,13 +1,32 @@
 import { getSystemPrompt } from '../../../lib/aiKnowledge';
-import { streamText } from 'ai';
+import {
+  streamText,
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  type UIMessage,
+} from 'ai';
 import { google } from '@ai-sdk/google';
 import { openai } from '@ai-sdk/openai';
 
 export const runtime = 'nodejs';
 
+function getLatestUserText(messages: UIMessage[]): string {
+  const latest = messages[messages.length - 1];
+  if (!latest) return '';
+  if (Array.isArray(latest.parts)) {
+    return latest.parts
+      .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
+      .map((part) => part.text)
+      .join(' ')
+      .toLowerCase();
+  }
+  return '';
+}
+
 export async function POST(req: Request) {
   try {
-    const { messages } = await req.json();
+    const { messages }: { messages: UIMessage[] } = await req.json();
     const systemPrompt = getSystemPrompt();
 
     // Check for Google Gemini Key
@@ -17,25 +36,25 @@ export async function POST(req: Request) {
 
     if (hasGoogleKey) {
       const result = streamText({
-        model: google('gemini-1.5-flash') as unknown as Parameters<typeof streamText>[0]['model'],
+        model: google('gemini-2.5-flash'),
         system: systemPrompt,
-        messages,
+        messages: await convertToModelMessages(messages),
       });
-      return result.toDataStreamResponse();
+      return result.toUIMessageStreamResponse();
     }
 
     if (hasOpenAIKey) {
       const result = streamText({
-        model: openai('gpt-4o-mini') as unknown as Parameters<typeof streamText>[0]['model'],
+        model: openai('gpt-4o-mini'),
         system: systemPrompt,
-        messages,
+        messages: await convertToModelMessages(messages),
       });
-      return result.toDataStreamResponse();
+      return result.toUIMessageStreamResponse();
     }
 
     // Fallback: Intelligent Simulated Streaming Engine based on context
     // This guarantees the AI agent always works smoothly even before API keys are added in .env!
-    const latestUserMessage = messages[messages.length - 1]?.content?.toLowerCase() || '';
+    const latestUserMessage = getLatestUserText(messages);
 
     let reply = `### Samuel's AI Assistant
 Results-driven Senior Software Engineer and Tech Lead with 8+ years of end-to-end ownership across full-stack, AI, IoT, and cloud-native platforms. Proven track record of architecting scalable systems from real-time live-streaming infrastructure to AI-powered SaaS products serving thousands of active users. Brings deep technical expertise in modern web frameworks, LLM integration, and cloud DevOps, paired with strong leadership of cross-functional engineering teams. Execution-focused, shipping reliably in high-stakes environments across Lagos, Canada, and globally distributed teams.
@@ -87,27 +106,22 @@ With 8+ years across the stack, Samuel's core competencies include:
 - **Databases & Messaging**: PostgreSQL, Redis, MySQL, RabbitMQ, MQTT IoT protocols`;
     }
 
-    // Return custom streaming response
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
-      async start(controller) {
-        // Stream out in simulated chunks for typing effect
+    // Return custom UI message streaming response
+    const stream = createUIMessageStream({
+      execute: async ({ writer }) => {
+        const textId = 'fallback-text';
+        writer.write({ type: 'text-start', id: textId });
         const words = reply.split(' ');
         for (let i = 0; i < words.length; i++) {
-          const chunk = (i === 0 ? '' : ' ') + words[i];
-          controller.enqueue(encoder.encode(`0:${JSON.stringify(chunk)}\n`));
+          const delta = (i === 0 ? '' : ' ') + words[i];
+          writer.write({ type: 'text-delta', id: textId, delta });
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
-        controller.close();
+        writer.write({ type: 'text-end', id: textId });
       },
     });
 
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'x-vercel-ai-data-stream': 'v1',
-      },
-    });
+    return createUIMessageStreamResponse({ stream });
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Internal Server Error';
     console.error('Chat API Error:', err);
